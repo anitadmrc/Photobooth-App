@@ -1,0 +1,275 @@
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import './App.css';
+
+function App() {
+  const [isCamera, setIsCamera] = useState(false);
+  const [photos, setPhotos] = useState([]);
+  const [countdown, setCountdown] = useState(null);
+  const [isCapturing, setIsCapturing] = useState(false);
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+
+  // Start camera
+  const startCamera = async () => {
+    try {
+      console.log("Requesting camera access...");
+      const stream = await navigator.mediaDevices.getUserMedia({ 
+        video: { 
+          width: { ideal: 1280 },
+          height: { ideal: 720 }
+        },
+        audio: false 
+      });
+      
+      console.log("Camera access granted!");
+      
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        streamRef.current = stream;
+        setPhotos([]);
+        
+        // Wait for video to load and play
+        videoRef.current.onloadedmetadata = async () => {
+          console.log("Video metadata loaded");
+          try {
+            await videoRef.current.play();
+            console.log("Video playing, camera ready!");
+            setIsCamera(true);
+          } catch (playErr) {
+            console.error("Error playing video:", playErr);
+          }
+        };
+      }
+    } catch (err) {
+      console.error("Error accessing camera:", err);
+      alert("Unable to access camera. Please ensure you've granted camera permissions.");
+    }
+  };
+
+  // Stop camera
+  const stopCamera = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(track => track.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setIsCamera(false);
+    setPhotos([]);
+    setCountdown(null);
+    setIsCapturing(false);
+  };
+
+  // Capture single photo from video
+  const capturePhoto = () => {
+    const video = videoRef.current;
+    if (!video || video.readyState !== video.HAVE_ENOUGH_DATA) {
+      console.error("Video not ready");
+      return null;
+    }
+    
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    
+    // Flip image horizontally (mirror effect)
+    ctx.translate(canvas.width, 0);
+    ctx.scale(-1, 1);
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    
+    return canvas.toDataURL('image/jpeg', 0.95);
+  };
+
+  // Start photobooth sequence
+  const startPhotobooth = async () => {
+    console.log("Take Photos button clicked!");
+    console.log("Video ref:", videoRef.current);
+    console.log("Video ready state:", videoRef.current?.readyState);
+    console.log("Is capturing:", isCapturing);
+    
+    if (isCapturing) {
+      console.log("Already capturing, exiting");
+      return;
+    }
+    
+    if (!videoRef.current) {
+      console.error("No video element!");
+      alert("Video element not found!");
+      return;
+    }
+    
+    if (videoRef.current.readyState < 2) {
+      console.warn("Video not ready yet, readyState:", videoRef.current.readyState);
+      alert("Camera is still loading, please wait a moment!");
+      return;
+    }
+    
+    console.log("Starting photo capture sequence...");
+    setIsCapturing(true);
+    const capturedPhotos = [];
+
+    for (let i = 0; i < 4; i++) {
+      console.log(`Starting photo ${i + 1}/4`);
+      
+      // Countdown from 3
+      for (let count = 3; count > 0; count--) {
+        console.log(`Countdown: ${count}`);
+        setCountdown(count);
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+      
+      // Take photo
+      console.log("Capturing photo...");
+      setCountdown('📸');
+      await new Promise(resolve => setTimeout(resolve, 200));
+      
+      const photo = capturePhoto();
+      if (photo) {
+        console.log(`Photo ${i + 1} captured successfully`);
+        capturedPhotos.push(photo);
+        setPhotos([...capturedPhotos]);
+      } else {
+        console.error(`Failed to capture photo ${i + 1}`);
+      }
+      
+      await new Promise(resolve => setTimeout(resolve, 300));
+      
+      // Small pause between photos (except after last photo)
+      if (i < 3) {
+        setCountdown(null);
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+    }
+
+    console.log("Photo sequence complete!");
+    setCountdown(null);
+    setIsCapturing(false);
+  };
+
+  // Download photobooth strip
+  const downloadPhotobooth = () => {
+    if (photos.length !== 4) return;
+    
+    const canvas = document.createElement('canvas');
+    const padding = 40;
+    const photoWidth = 400;
+    const photoHeight = 300;
+    
+    canvas.width = photoWidth + (padding * 2);
+    canvas.height = (photoHeight * 4) + (padding * 5);
+    
+    const ctx = canvas.getContext('2d');
+    
+    // White background
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    
+    // Load and draw all photos
+    const loadPromises = photos.map((photo, index) => {
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          const y = padding + (index * (photoHeight + padding));
+          ctx.drawImage(img, padding, y, photoWidth, photoHeight);
+          resolve();
+        };
+        img.src = photo;
+      });
+    });
+    
+    Promise.all(loadPromises).then(() => {
+      // Add border
+      ctx.strokeStyle = '#333';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(0, 0, canvas.width, canvas.height);
+      
+      // Download
+      const link = document.createElement('a');
+      link.download = `photobooth-${Date.now()}.jpg`;
+      link.href = canvas.toDataURL('image/jpeg', 0.95);
+      link.click();
+    });
+  };
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach(track => track.stop());
+      }
+    };
+  }, []);
+
+  return (
+    <div className="App">
+      <div className="container">
+        <h1 className="title">📸 Photobooth</h1>
+        
+        {!isCamera ? (
+          <div className="start-screen">
+            <p className="subtitle">Take 4 awesome photos with a 3-second timer!</p>
+            <button className="btn btn-primary" onClick={startCamera}>
+              Start Camera
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="camera-section">
+              <div className="video-container">
+                <video 
+                  ref={videoRef} 
+                  autoPlay 
+                  playsInline
+                  muted
+                  className="video"
+                />
+                {countdown && (
+                  <div className="countdown">
+                    {countdown}
+                  </div>
+                )}
+              </div>
+              
+              <div className="controls">
+                <button 
+                  className="btn btn-primary" 
+                  onClick={startPhotobooth}
+                  disabled={isCapturing}
+                >
+                  {isCapturing ? 'Taking Photos...' : '📸 Take Photos'}
+                </button>
+                <button className="btn btn-secondary" onClick={stopCamera}>
+                  Close Camera
+                </button>
+              </div>
+            </div>
+
+            {photos.length > 0 && (
+              <div className="photos-section">
+                <h2 className="section-title">Your Photos ({photos.length}/4)</h2>
+                <div className="photos-grid">
+                  {photos.map((photo, index) => (
+                    <div key={index} className="photo-frame">
+                      <img src={photo} alt={`Captured ${index + 1}`} className="captured-photo" />
+                      <span className="photo-number">{index + 1}</span>
+                    </div>
+                  ))}
+                </div>
+                
+                {photos.length === 4 && (
+                  <button className="btn btn-download" onClick={downloadPhotobooth}>
+                    ⬇️ Download Photobooth Strip
+                  </button>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default App;
